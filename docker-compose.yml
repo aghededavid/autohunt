@@ -1,0 +1,64 @@
+version: "3.9"
+
+services:
+
+  # ── Redis (message broker + result backend) ────────────────────────
+  redis:
+    image: redis:7-alpine
+    container_name: autohunt-redis
+    ports:
+      - "6379:6379"
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 5s
+      retries: 3
+
+  # ── Celery worker ──────────────────────────────────────────────────
+  worker:
+    build: .
+    container_name: autohunt-worker
+    command: ["worker", "--concurrency", "15"]
+    depends_on:
+      redis:
+        condition: service_healthy
+    env_file: .env
+    environment:
+      - REDIS_URL=redis://redis:6379/0
+    volumes:
+      - ./config.yaml:/app/config.yaml:ro
+      - ./results:/app/results
+      - autohunt_db:/app/data
+      - /etc/openvpn:/etc/openvpn:ro          # mount VPN configs
+    network_mode: host                          # required for VPN tunnel access
+    cap_add:
+      - NET_ADMIN                               # required for VPN kill-switch
+    restart: unless-stopped
+
+  # ── CLI (run commands interactively) ──────────────────────────────
+  cli:
+    build: .
+    container_name: autohunt-cli
+    depends_on:
+      - redis
+      - worker
+    env_file: .env
+    environment:
+      - REDIS_URL=redis://redis:6379/0
+    volumes:
+      - ./config.yaml:/app/config.yaml
+      - ./results:/app/results
+      - autohunt_db:/app/data
+      - /etc/openvpn:/etc/openvpn:ro
+    network_mode: host
+    cap_add:
+      - NET_ADMIN
+    profiles:
+      - cli                                     # only starts when: docker compose --profile cli run cli run acme.com
+    stdin_open: true
+    tty: true
+
+volumes:
+  autohunt_db:
+    driver: local

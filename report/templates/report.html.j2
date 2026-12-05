@@ -1,0 +1,155 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<title>AutoHunt Report — {{ target }}</title>
+<style>
+  body { font-family: 'Segoe UI', Arial, sans-serif; background: #0a0b0d; color: #e8eaed; margin: 0; padding: 40px; font-size: 14px; line-height: 1.7; }
+  .page { max-width: 860px; margin: 0 auto; }
+  h1 { font-size: 24px; font-weight: 700; margin-bottom: 4px; }
+  h2 { font-size: 16px; font-weight: 600; color: #9ca3af; margin: 40px 0 16px; border-bottom: 1px solid #1e2124; padding-bottom: 8px; letter-spacing: .04em; text-transform: uppercase; font-size: 11px; }
+  .meta { font-size: 12px; color: #6b7280; margin-bottom: 32px; font-family: monospace; }
+  .meta span { margin-right: 20px; }
+  .counts { display: flex; gap: 12px; margin-bottom: 40px; }
+  .count-box { padding: 16px 20px; border-radius: 6px; border: 1px solid #1e2124; background: #0f1113; text-align: center; min-width: 80px; }
+  .count-box .num { font-size: 28px; font-weight: 700; line-height: 1; }
+  .count-box .label { font-size: 11px; color: #6b7280; text-transform: uppercase; letter-spacing: .08em; margin-top: 4px; }
+  .finding { margin-bottom: 40px; border: 1px solid #1e2124; border-radius: 8px; overflow: hidden; background: #0f1113; }
+  .finding-header { padding: 14px 20px; display: flex; align-items: center; gap: 12px; border-bottom: 1px solid #1e2124; }
+  .finding-title { font-size: 15px; font-weight: 600; flex: 1; }
+  .sev-badge { padding: 3px 10px; border-radius: 4px; font-size: 11px; font-weight: 700; text-transform: uppercase; letter-spacing: .08em; }
+  .finding-body { padding: 20px; }
+  .meta-table { width: 100%; border-collapse: collapse; margin-bottom: 16px; }
+  .meta-table td { padding: 7px 12px; border-bottom: 1px solid #1e2124; font-size: 13px; }
+  .meta-table td:first-child { color: #6b7280; font-family: monospace; font-size: 11px; text-transform: uppercase; width: 140px; background: #0a0b0d; }
+  .section-title { font-size: 12px; font-weight: 600; color: #6b7280; text-transform: uppercase; letter-spacing: .08em; margin: 20px 0 8px; }
+  p { color: #9ca3af; margin: 0 0 12px; }
+  pre { background: #151719; border: 1px solid #1e2124; border-radius: 4px; padding: 14px; font-size: 12px; overflow-x: auto; color: #9ca3af; line-height: 1.6; white-space: pre-wrap; }
+  .task { margin-bottom: 20px; padding: 14px 16px; border: 1px solid #2a2d32; border-radius: 6px; background: #0f1113; }
+  .task-title { font-weight: 600; margin-bottom: 8px; }
+  .task-steps { padding-left: 20px; color: #9ca3af; font-size: 13px; line-height: 2.0; }
+  .asset-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(200px, 1fr)); gap: 8px; }
+  .asset-chip { padding: 6px 10px; background: #151719; border: 1px solid #1e2124; border-radius: 4px; font-family: monospace; font-size: 12px; color: #9ca3af; }
+  .footer { margin-top: 60px; padding-top: 20px; border-top: 1px solid #1e2124; font-size: 11px; color: #6b7280; display: flex; justify-content: space-between; font-family: monospace; }
+  @media print { body { background: white; color: #111; } pre { background: #f3f4f6; } .finding { border: 1px solid #d1d5db; } }
+</style>
+</head>
+<body>
+<div class="page">
+
+  <h1>Security Research Report</h1>
+  <div class="meta">
+    <span>Target: {{ target }}</span>
+    <span>Run ID: {{ run_id }}</span>
+    <span>Generated: {{ generated_at }}</span>
+    <span>Tool: AutoHunt</span>
+  </div>
+
+  <!-- Summary -->
+  <h2>Executive Summary</h2>
+  <div class="counts">
+    {% for sev, color in [('critical','#ef4444'),('high','#f59e0b'),('medium','#3b82f6'),('low','#22c55e'),('info','#6b7280')] %}
+    <div class="count-box">
+      <div class="num" style="color:{{ color }}">{{ counts.get(sev, 0) }}</div>
+      <div class="label">{{ sev }}</div>
+    </div>
+    {% endfor %}
+    <div class="count-box">
+      <div class="num" style="color:#e8eaed">{{ total }}</div>
+      <div class="label">Total</div>
+    </div>
+  </div>
+
+  {% if unreviewed_count and unreviewed_count > 0 %}
+  <div style="margin: -16px 0 32px; padding: 14px 18px; border: 1px solid #f59e0b44; background: #f59e0b14; border-radius: 6px; color: #f59e0b; font-size: 13px;">
+    ⚠ {{ unreviewed_count }} finding{{ 's' if unreviewed_count != 1 else '' }} below {{ 'have' if unreviewed_count != 1 else 'has' }} not been human-verified. Run <code>autohunt triage {{ run_id }}</code> and regenerate before submitting this report to a program.
+  </div>
+  {% endif %}
+
+  <!-- Findings -->
+  <h2>Vulnerability Findings</h2>
+  {% if findings %}
+    {% for f in findings %}
+    {% set color = severity_colors.get(f.severity, '#6b7280') %}
+    <div class="finding">
+      <div class="finding-header">
+        <span class="sev-badge" style="background:{{ color }}22;color:{{ color }};border:1px solid {{ color }}44">{{ f.severity | upper }}</span>
+        <span class="finding-title">{{ f.title }}</span>
+        {% if f.merged_count and f.merged_count > 1 %}<span style="font-family:monospace;font-size:11px;color:#3b82f6;border:1px solid #3b82f644;background:#3b82f614;padding:2px 8px;border-radius:4px">⊕ flagged by {{ f.merged_count }} tools</span>{% endif %}
+        {% if f.status == 'confirmed' %}<span style="font-family:monospace;font-size:11px;color:#22c55e;border:1px solid #22c55e44;background:#22c55e14;padding:2px 8px;border-radius:4px">✓ human-verified</span>
+        {% elif f.status == 'new' %}<span style="font-family:monospace;font-size:11px;color:#f59e0b;border:1px solid #f59e0b44;background:#f59e0b14;padding:2px 8px;border-radius:4px">⚠ unreviewed</span>{% endif %}
+        {% if f.cvss_score %}<span style="font-family:monospace;font-size:12px;color:#6b7280">CVSS {{ f.cvss_score }}</span>{% endif %}
+      </div>
+      <div class="finding-body">
+        <table class="meta-table">
+          {% if f.endpoint %}<tr><td>Endpoint</td><td>{{ f.endpoint }}</td></tr>{% endif %}
+          {% if f.parameter %}<tr><td>Parameter</td><td><code>{{ f.parameter }}</code></td></tr>{% endif %}
+          {% if f.tool %}<tr><td>Detected by</td><td>{{ f.tool }}</td></tr>{% endif %}
+          {% if f.status %}<tr><td>Status</td><td>{{ f.status }}</td></tr>{% endif %}
+          {% if f.created_at %}<tr><td>Found at</td><td>{{ f.created_at }}</td></tr>{% endif %}
+        </table>
+
+        {% if f.description %}
+        <div class="section-title">Description</div>
+        <p>{{ f.description }}</p>
+        {% endif %}
+
+        {% if f.poc %}
+        <div class="section-title">Proof of Concept</div>
+        <pre>{{ f.poc }}</pre>
+        {% endif %}
+
+        {% if f.raw_output %}
+        <div class="section-title">Tool Output</div>
+        <pre>{{ f.raw_output[:2000] }}{% if f.raw_output | length > 2000 %}
+... [truncated]{% endif %}</pre>
+        {% endif %}
+      </div>
+    </div>
+    {% endfor %}
+  {% else %}
+    <p style="color:#6b7280">No automated findings recorded for this run.</p>
+  {% endif %}
+
+  <!-- Manual Tasks -->
+  {% if manual_tasks %}
+  <h2>Manual Testing Queue</h2>
+  <p style="color:#6b7280;margin-bottom:20px">The following tests require human verification and cannot be fully automated.</p>
+  {% for task in manual_tasks %}
+  <div class="task">
+    <div class="task-title">
+      {% set color = severity_colors.get(task.severity, '#6b7280') %}
+      <span class="sev-badge" style="background:{{ color }}22;color:{{ color }};border:1px solid {{ color }}44;padding:2px 8px;border-radius:4px;font-size:10px;font-weight:700;margin-right:10px">{{ (task.severity or 'info') | upper }}</span>
+      {{ task.title }}
+    </div>
+    <ol class="task-steps">
+      {% if task.steps is iterable and task.steps is not string %}
+        {% for step in task.steps %}
+        <li>{{ step }}</li>
+        {% endfor %}
+      {% else %}
+        <li>{{ task.steps }}</li>
+      {% endif %}
+    </ol>
+  </div>
+  {% endfor %}
+  {% endif %}
+
+  <!-- Assets -->
+  {% if assets %}
+  <h2>Discovered Assets ({{ assets | length }})</h2>
+  <div class="asset-grid">
+    {% for a in assets %}
+    <div class="asset-chip">{{ a.host }}{% if a.status_code %} [{{ a.status_code }}]{% endif %}</div>
+    {% endfor %}
+  </div>
+  {% endif %}
+
+  <div class="footer">
+    <span>AutoHunt Security Report · Run {{ run_id }}</span>
+    <span>{{ generated_at }} · Confidential</span>
+  </div>
+
+</div>
+</body>
+</html>

@@ -1,0 +1,77 @@
+program:
+  name: "Acme Corp"
+  platform: "hackerone"
+  url: "https://hackerone.com/acme"
+
+scope:
+  domains:
+    - "*.acme.com"
+    - "acme.com"
+  ip_ranges:
+    - "104.21.0.0/16"
+  excluded:
+    - "billing.acme.com"
+    - "legacy.acme.com"
+    - "status.acme.com"
+
+vpn:
+  provider: "openvpn"              # openvpn | wireguard
+  config_path: "/etc/openvpn/client.ovpn"
+  kill_switch: true
+  check_interval: 30               # seconds between VPN health checks
+
+auth:
+  enabled: false
+  # Named sessions for IDOR and business-logic testing (modules/scanner/
+  # idor_check.py, human_tasks/task_queue.py). Needs at least 2 DISTINCT
+  # accounts for automated cross-account IDOR checks to run; one account
+  # still enables single-session ID-enumerability checks and sharpens
+  # the manual business-logic checklist. Two forms per entry:
+  #
+  # 1. Static — you already have a session cookie/token (most common:
+  #    log in once in a browser, copy the cookie):
+  #   - name: user_a
+  #     cookie: "session=${USER_A_SESSION_COOKIE}"
+  #     headers:
+  #       Authorization: "Bearer ${USER_A_TOKEN}"   # omit if not needed
+  #
+  # 2. Login flow — AutoHunt performs the login itself (simple form/JSON
+  #    POST only — no CAPTCHA/MFA/SSO support):
+  #   - name: user_b
+  #     login:
+  #       url: "https://acme.com/api/login"
+  #       method: "POST"
+  #       json: true                      # false/omitted = form-encoded
+  #       body:
+  #         email: "${USER_B_EMAIL}"
+  #         password: "${USER_B_PASSWORD}"
+  #       extract:
+  #         token_json_path: "data.access_token"   # dotted path into the JSON response
+  #         token_header: "Authorization"           # header to send it as (Bearer-prefixed)
+  #       # Set-Cookie from the login response is captured automatically either way.
+  sessions: []
+
+rate_limits:
+  requests_per_second: 100
+  concurrent_threads: 15
+  nuclei_rate: 50
+  sqlmap_delay: 0.5
+
+tools:
+  amass_timeout: 300
+  nuclei_templates: "/root/nuclei-templates"
+  interactsh_server: "oast.pro"
+
+api_keys:
+  shodan: "${SHODAN_API_KEY}"
+  github: "${GITHUB_TOKEN}"
+  chaos: "${CHAOS_API_KEY}"
+
+output:
+  base_dir: "./results"
+  screenshots: true
+  save_raw_output: true
+
+notify:
+  slack_webhook: "${SLACK_WEBHOOK}"
+  min_severity: "high"
