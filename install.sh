@@ -6,6 +6,7 @@
 set -euo pipefail
 
 RED='\033[0;31m'; GREEN='\033[0;32m'; YELLOW='\033[1;33m'; NC='\033[0m'
+SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
 
 info()    { echo -e "${GREEN}[+]${NC} $*"; }
 warn()    { echo -e "${YELLOW}[!]${NC} $*"; }
@@ -34,30 +35,20 @@ step "Go-based security tools"
 install_go_tool() {
     local pkg=$1
     local bin=$2
-    if command -v "$bin" &>/dev/null; then
-        warn "$bin already installed — skipping"
-    else
-        info "Installing $bin..."
-        go install "$pkg" 2>/dev/null && info "$bin installed" || warn "Failed to install $bin"
-    fi
+    info "Installing $bin from $pkg..."
+    go install "$pkg" || error "Failed to install $bin from $pkg"
 }
 
-install_go_tool "github.com/projectdiscovery/subfinder/v2/cmd/subfinder@latest" "subfinder"
-install_go_tool "github.com/projectdiscovery/httpx/cmd/httpx@latest" "httpx"
-install_go_tool "github.com/projectdiscovery/dnsx/cmd/dnsx@latest" "dnsx"
-install_go_tool "github.com/projectdiscovery/nuclei/v3/cmd/nuclei@latest" "nuclei"
-install_go_tool "github.com/hahwul/dalfox/v2@latest" "dalfox"
-install_go_tool "github.com/projectdiscovery/interactsh/cmd/interactsh-client@latest" "interactsh-client"
-install_go_tool "github.com/haccer/subjack@latest" "subjack"
-install_go_tool "github.com/tomnomnom/assetfinder@latest" "assetfinder"
-install_go_tool "github.com/lc/gau/v2/cmd/gau@latest" "gau"
-install_go_tool "github.com/trufflesecurity/trufflehog/v3@latest" "trufflehog"
+while read -r bin pkg; do
+    [[ -z "$bin" || "$bin" == \#* ]] && continue
+    install_go_tool "$pkg" "$bin"
+done < "$SCRIPT_DIR/go-tools.lock"
 
 step "Nuclei templates"
 nuclei -update-templates -silent 2>/dev/null && info "Templates updated" || warn "Nuclei template update failed (non-fatal)"
 
 step "Python dependencies"
-cd "$(dirname "$0")"
+cd "$SCRIPT_DIR"
 pip3 install --break-system-packages -r requirements.txt
 info "Python packages installed"
 

@@ -8,6 +8,7 @@ import re
 from core.audited_http import audited_get
 from core.audited_subprocess import audited_run
 from core.celery_app import app
+from core.scope_enforcer import ScopeEnforcer
 from db.findings import FindingsDB
 
 # Version patterns that indicate EOL/vulnerable software
@@ -24,7 +25,18 @@ RISKY_VERSIONS = {
 
 
 @app.task(bind=True, max_retries=1)
-def detect_tech(self, host: str, run_id: int) -> dict:
+def detect_tech(
+    self, host: str, run_id: int, config_path: str = "config.yaml"
+) -> dict:
+    if not ScopeEnforcer(config_path).is_in_scope(host):
+        return {
+            "host": host,
+            "technologies": [],
+            "versions": {},
+            "headers": {},
+            "skipped": "target out of scope",
+        }
+
     db = FindingsDB()
     tech_info = {"host": host, "technologies": [], "versions": {}, "headers": {}}
 

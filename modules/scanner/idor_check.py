@@ -151,10 +151,12 @@ def _safe_get(run_id: int, url: str, session=None):
 # ── Main task ─────────────────────────────────────────────────────────────
 
 @app.task(bind=True, max_retries=1)
-def check_idor(self, endpoints: list, run_id: int) -> dict:
+def check_idor(
+    self, endpoints: list, run_id: int, config_path: str = "config.yaml"
+) -> dict:
     db = FindingsDB()
-    scope = ScopeEnforcer()
-    auth = AuthManager(run_id=run_id)
+    scope = ScopeEnforcer(config_path)
+    auth = AuthManager(config_path=config_path, run_id=run_id)
 
     if not auth.has_sessions():
         return {"findings": [], "skipped": "no auth sessions configured in config.yaml"}

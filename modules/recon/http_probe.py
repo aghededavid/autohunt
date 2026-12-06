@@ -13,16 +13,25 @@ from db.findings import FindingsDB
 
 
 @app.task(bind=True, max_retries=1)
-def probe_hosts(self, hosts: list, run_id: int) -> dict:
+def probe_hosts(
+    self, hosts: list, run_id: int, config_path: str = "config.yaml"
+) -> dict:
     if not hosts:
         return {"live": []}
 
-    scope = ScopeEnforcer()
+    scope = ScopeEnforcer(config_path)
     db = FindingsDB()
+    safe_hosts = [host for host in hosts if scope.is_in_scope(host)]
+    if not safe_hosts:
+        return {"live": [], "count": 0}
+
+    rate_limits = scope.rate_limits
+    rate = int(float(rate_limits.get("requests_per_second", 100)))
+    threads = int(rate_limits.get("concurrent_threads", 15))
 
     # Write host list
     with tempfile.NamedTemporaryFile(mode="w", suffix=".txt", delete=False) as f:
-        f.write("\n".join(hosts))
+        f.write("\n".join(safe_hosts))
         tmp_path = f.name
 
     live = []
@@ -34,7 +43,8 @@ def probe_hosts(self, hosts: list, run_id: int) -> dict:
                 "-silent", "-json",
                 "-status-code", "-title", "-tech-detect",
                 "-follow-redirects",
-                "-threads", "50",
+                "-threads", str(threads),
+                "-rate-limit", str(rate),
                 "-timeout", "10",
             ],
             target=f"{len(hosts)} host(s)", capture_output=True, text=True, timeout=300,
@@ -62,7 +72,7 @@ def probe_hosts(self, hosts: list, run_id: int) -> dict:
                 pass
     except FileNotFoundError:
         # httpx not installed — fall back to plain list
-        live = [f"https://{h}" for h in hosts if scope.is_in_scope(h)]
+        live = [f"https://{h}" for h in safe_hosts]
     except Exception as e:
         print(f"[httpx] {e}")
     finally:

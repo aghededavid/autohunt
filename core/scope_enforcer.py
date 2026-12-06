@@ -5,6 +5,7 @@ Raises ScopeViolation if the target is out of scope.
 
 import fnmatch
 import ipaddress
+import math
 import re
 from dataclasses import dataclass
 from urllib.parse import urlparse
@@ -27,6 +28,26 @@ class ScopeEnforcer:
     def __init__(self, config_path: str = "config.yaml"):
         with open(config_path) as f:
             cfg = yaml.safe_load(f)
+
+        self.rate_limits = cfg.get("rate_limits", {})
+        if not isinstance(self.rate_limits, dict):
+            raise ValueError("rate_limits must be a mapping")
+        raw_request_rate = self.rate_limits.get("requests_per_second", 100)
+        if isinstance(raw_request_rate, bool):
+            raise ValueError(
+                "rate_limits.requests_per_second must be at least 1"
+            )
+        try:
+            requests_per_second = float(raw_request_rate)
+        except (TypeError, ValueError) as exc:
+            raise ValueError(
+                "rate_limits.requests_per_second must be at least 1"
+            ) from exc
+        if not math.isfinite(requests_per_second) or requests_per_second < 1:
+            raise ValueError("rate_limits.requests_per_second must be at least 1")
+        from core.audited_http import configure_rate_limit
+
+        configure_rate_limit(requests_per_second)
 
         scope = cfg["scope"]
         self.config = ScopeConfig(

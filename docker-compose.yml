@@ -7,7 +7,7 @@ services:
     image: redis:7-alpine
     container_name: autohunt-redis
     ports:
-      - "6379:6379"
+      - "127.0.0.1:6379:6379"
     restart: unless-stopped
     healthcheck:
       test: ["CMD", "redis-cli", "ping"]
@@ -25,15 +25,14 @@ services:
         condition: service_healthy
     env_file: .env
     environment:
-      - REDIS_URL=redis://redis:6379/0
+      - REDIS_URL=redis://127.0.0.1:6379/0
+      - DB_PATH=/app/data/autohunt.db
+      - OUTPUT_DIR=/app/results
     volumes:
       - ./config.yaml:/app/config.yaml:ro
       - ./results:/app/results
       - autohunt_db:/app/data
-      - /etc/openvpn:/etc/openvpn:ro          # mount VPN configs
-    network_mode: host                          # required for VPN tunnel access
-    cap_add:
-      - NET_ADMIN                               # required for VPN kill-switch
+    network_mode: host                        # shares the host VPN route set by the CLI
     restart: unless-stopped
 
   # ── CLI (run commands interactively) ──────────────────────────────
@@ -45,15 +44,19 @@ services:
       - worker
     env_file: .env
     environment:
-      - REDIS_URL=redis://redis:6379/0
+      - REDIS_URL=redis://127.0.0.1:6379/0
+      - DB_PATH=/app/data/autohunt.db
+      - OUTPUT_DIR=/app/results
+      - BACKUP_DIR=/app/backups
     volumes:
-      - ./config.yaml:/app/config.yaml
+      - ./config.yaml:/app/config.yaml:ro
       - ./results:/app/results
+      - ./backups:/app/backups
       - autohunt_db:/app/data
       - /etc/openvpn:/etc/openvpn:ro
     network_mode: host
     cap_add:
-      - NET_ADMIN
+      - NET_ADMIN                               # only the CLI needs to establish the VPN
     profiles:
       - cli                                     # only starts when: docker compose --profile cli run cli run acme.com
     stdin_open: true

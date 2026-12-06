@@ -3,6 +3,7 @@ Token-bucket rate limiter — shared across all scanning modules.
 Each target host gets its own bucket so one host doesn't starve another.
 """
 
+import math
 import threading
 import time
 from dataclasses import dataclass, field
@@ -40,10 +41,31 @@ class Bucket:
 
 class RateLimiter:
     def __init__(self, default_rps: float = 100, burst_multiplier: float = 1.5):
+        if (
+            isinstance(default_rps, bool)
+            or not math.isfinite(default_rps)
+            or default_rps <= 0
+        ):
+            raise ValueError("default_rps must be a positive finite number")
         self.default_rps = default_rps
+        self.burst_multiplier = burst_multiplier
         self.burst = default_rps * burst_multiplier
         self._buckets: dict = {}
         self._lock = threading.Lock()
+
+    def configure_default_limit(self, default_rps: float) -> None:
+        if (
+            isinstance(default_rps, bool)
+            or not math.isfinite(default_rps)
+            or default_rps <= 0
+        ):
+            raise ValueError("default_rps must be a positive finite number")
+        with self._lock:
+            if self.default_rps == default_rps:
+                return
+            self.default_rps = default_rps
+            self.burst = default_rps * self.burst_multiplier
+            self._buckets.clear()
 
     def acquire(self, host: str, tokens: float = 1.0) -> None:
         bucket = self._get_bucket(host)

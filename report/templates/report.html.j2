@@ -18,6 +18,7 @@
   .finding-header { padding: 14px 20px; display: flex; align-items: center; gap: 12px; border-bottom: 1px solid #1e2124; }
   .finding-title { font-size: 15px; font-weight: 600; flex: 1; }
   .sev-badge { padding: 3px 10px; border-radius: 4px; font-size: 11px; font-weight: 700; text-transform: uppercase; letter-spacing: .08em; }
+  .verification-badge { font-family: monospace; font-size: 11px; padding: 2px 8px; border-radius: 4px; }
   .finding-body { padding: 20px; }
   .meta-table { width: 100%; border-collapse: collapse; margin-bottom: 16px; }
   .meta-table td { padding: 7px 12px; border-bottom: 1px solid #1e2124; font-size: 13px; }
@@ -78,6 +79,9 @@
         {% if f.merged_count and f.merged_count > 1 %}<span style="font-family:monospace;font-size:11px;color:#3b82f6;border:1px solid #3b82f644;background:#3b82f614;padding:2px 8px;border-radius:4px">⊕ flagged by {{ f.merged_count }} tools</span>{% endif %}
         {% if f.status == 'confirmed' %}<span style="font-family:monospace;font-size:11px;color:#22c55e;border:1px solid #22c55e44;background:#22c55e14;padding:2px 8px;border-radius:4px">✓ human-verified</span>
         {% elif f.status == 'new' %}<span style="font-family:monospace;font-size:11px;color:#f59e0b;border:1px solid #f59e0b44;background:#f59e0b14;padding:2px 8px;border-radius:4px">⚠ unreviewed</span>{% endif %}
+        {% if f.verification_level == 'verified' %}<span class="verification-badge" style="color:#22c55e;border:1px solid #22c55e44;background:#22c55e14">scanner-verified</span>
+        {% elif f.verification_level == 'candidate' %}<span class="verification-badge" style="color:#f59e0b;border:1px solid #f59e0b44;background:#f59e0b14">candidate · validate manually</span>
+        {% else %}<span class="verification-badge" style="color:#9ca3af;border:1px solid #6b728044;background:#6b728014">unverified</span>{% endif %}
         {% if f.cvss_score %}<span style="font-family:monospace;font-size:12px;color:#6b7280">CVSS {{ f.cvss_score }}</span>{% endif %}
       </div>
       <div class="finding-body">
@@ -85,6 +89,7 @@
           {% if f.endpoint %}<tr><td>Endpoint</td><td>{{ f.endpoint }}</td></tr>{% endif %}
           {% if f.parameter %}<tr><td>Parameter</td><td><code>{{ f.parameter }}</code></td></tr>{% endif %}
           {% if f.tool %}<tr><td>Detected by</td><td>{{ f.tool }}</td></tr>{% endif %}
+          {% if f.tool_version %}<tr><td>Tool version</td><td>{{ f.tool_version }}</td></tr>{% endif %}
           {% if f.status %}<tr><td>Status</td><td>{{ f.status }}</td></tr>{% endif %}
           {% if f.created_at %}<tr><td>Found at</td><td>{{ f.created_at }}</td></tr>{% endif %}
         </table>
@@ -99,6 +104,11 @@
         <pre>{{ f.poc }}</pre>
         {% endif %}
 
+        {% if f.evidence %}
+        <div class="section-title">Structured Evidence</div>
+        <pre>{{ f.evidence }}</pre>
+        {% endif %}
+
         {% if f.raw_output %}
         <div class="section-title">Tool Output</div>
         <pre>{{ f.raw_output[:2000] }}{% if f.raw_output | length > 2000 %}
@@ -109,6 +119,11 @@
     {% endfor %}
   {% else %}
     <p style="color:#6b7280">No automated findings recorded for this run.</p>
+  {% endif %}
+
+  {% if run_config %}
+  <h2>Recorded Run Configuration</h2>
+  <pre>{{ run_config }}</pre>
   {% endif %}
 
   <!-- Manual Tasks -->

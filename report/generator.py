@@ -8,7 +8,7 @@ import os
 from datetime import datetime
 from pathlib import Path
 
-from jinja2 import Environment, FileSystemLoader
+from jinja2 import Environment, FileSystemLoader, select_autoescape
 
 from db.findings import FindingsDB
 from report.dedup import deduplicate_findings
@@ -35,10 +35,14 @@ class ReportGenerator:
         self.output_dir.mkdir(parents=True, exist_ok=True)
 
         template_dir = Path(__file__).parent / "templates"
-        self.env = Environment(loader=FileSystemLoader(str(template_dir)))
+        self.env = Environment(
+            loader=FileSystemLoader(str(template_dir)),
+            autoescape=select_autoescape(["html", "htm", "xml", "j2"]),
+        )
 
     def generate(self, run_id: int, target: str) -> str:
         raw_findings = self.db.get_findings(run_id)
+        run = self.db.get_run(run_id)
         assets       = self.db.get_assets(run_id)
         tasks        = self.db.get_human_tasks(run_id)
 
@@ -52,6 +56,16 @@ class ReportGenerator:
         # underlying bug — raw_findings in the DB is left untouched, this
         # only affects what the report displays.
         findings = deduplicate_findings(raw_findings)
+        for finding in findings:
+            if finding.evidence:
+                try:
+                    finding.evidence = json.dumps(
+                        json.loads(finding.evidence),
+                        ensure_ascii=False,
+                        indent=2,
+                    )
+                except json.JSONDecodeError:
+                    pass
 
         # Sort by severity
         findings_sorted = sorted(
@@ -90,6 +104,15 @@ class ReportGenerator:
             "total":            len(findings),
             "severity_colors":  SEVERITY_COLORS,
             "unreviewed_count": unreviewed_count,
+            "run_config": (
+                json.dumps(
+                    json.loads(run.config_snapshot),
+                    ensure_ascii=False,
+                    indent=2,
+                )
+                if run and run.config_snapshot
+                else None
+            ),
         }
 
         # Render HTML

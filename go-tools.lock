@@ -1,0 +1,12 @@
+# Binary name followed by an exact Go module version.
+amass github.com/owasp-amass/amass/v4/cmd/amass@v4.2.0
+subfinder github.com/projectdiscovery/subfinder/v2/cmd/subfinder@v2.17.0
+httpx github.com/projectdiscovery/httpx/cmd/httpx@v1.13.0
+dnsx github.com/projectdiscovery/dnsx/cmd/dnsx@v1.3.1
+nuclei github.com/projectdiscovery/nuclei/v3/cmd/nuclei@v3.11.1
+dalfox github.com/hahwul/dalfox/v2@v2.13.1
+interactsh-client github.com/projectdiscovery/interactsh/cmd/interactsh-client@v1.4.1
+subjack github.com/haccer/subjack@v0.0.0-20261021015659-38710c8bf174
+assetfinder github.com/tomnomnom/assetfinder@v0.1.1
+gau github.com/lc/gau/v2/cmd/gau@v2.2.4
+trufflehog github.com/trufflesecurity/trufflehog/v3@v3.100.1

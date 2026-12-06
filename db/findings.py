@@ -24,9 +24,16 @@ class FindingsDB:
         finally:
             session.close()
 
-    def create_run(self, target: str) -> int:
+    def create_run(self, target: str, config_snapshot: dict = None) -> int:
         with self._session() as s:
-            run = Run(target=target)
+            run = Run(
+                target=target,
+                config_snapshot=(
+                    json.dumps(config_snapshot, sort_keys=True, default=str)
+                    if config_snapshot is not None
+                    else None
+                ),
+            )
             s.add(run)
             s.flush()
             run_id = run.id
@@ -51,7 +58,14 @@ class FindingsDB:
         raw_output: str = None,
         tool: str = None,
         cvss_score: float = None,
+        evidence: dict | str = None,
+        tool_version: str = None,
+        verification_level: str = "unverified",
     ) -> int:
+        if verification_level not in {"verified", "candidate", "unverified"}:
+            raise ValueError(f"unsupported verification level: {verification_level}")
+        if isinstance(evidence, dict):
+            evidence = json.dumps(evidence, ensure_ascii=False, sort_keys=True)
         with self._session() as s:
             f = Finding(
                 run_id=run_id,
@@ -62,6 +76,9 @@ class FindingsDB:
                 description=description,
                 poc=poc,
                 raw_output=raw_output,
+                evidence=evidence,
+                tool_version=tool_version,
+                verification_level=verification_level,
                 tool=tool,
                 cvss_score=cvss_score,
             )
@@ -125,6 +142,13 @@ class FindingsDB:
             rows = s.query(Run).order_by(Run.started_at.desc()).all()
             s.expunge_all()
             return rows
+
+    def get_run(self, run_id: int) -> Run | None:
+        with self._session() as s:
+            run = s.get(Run, run_id)
+            if run is not None:
+                s.expunge(run)
+            return run
 
     def update_finding_status(self, finding_id: int, status: str) -> None:
         with self._session() as s:

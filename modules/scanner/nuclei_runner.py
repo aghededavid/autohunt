@@ -9,6 +9,7 @@ from pathlib import Path
 
 from core.audited_subprocess import audited_run
 from core.celery_app import app
+from core.provenance import get_tool_version
 from core.scope_enforcer import ScopeEnforcer
 from db.findings import FindingsDB
 
@@ -34,13 +35,26 @@ TECH_TAGS = {
 
 
 @app.task(bind=True, max_retries=1)
-def run_nuclei(self, hosts: list, tech_data: dict, run_id: int) -> dict:
-    scope = ScopeEnforcer()
+def run_nuclei(
+    self,
+    hosts: list,
+    tech_data: dict,
+    run_id: int,
+    config_path: str = "config.yaml",
+) -> dict:
+    scope = ScopeEnforcer(config_path)
     db = FindingsDB()
     safe_hosts = [h for h in hosts if scope.is_in_scope(h)]
     if not safe_hosts:
         return {"findings": []}
 
+    rate_limits = scope.rate_limits
+    rate = min(
+        int(float(rate_limits.get("requests_per_second", 100))),
+        int(rate_limits.get("nuclei_rate", 50)),
+    )
+    concurrency = int(rate_limits.get("concurrent_threads", 15))
+    tool_version = get_tool_version("nuclei")
     tags = _build_tags(tech_data)
 
     with tempfile.NamedTemporaryFile(mode="w", suffix=".txt", delete=False) as f:
@@ -56,9 +70,9 @@ def run_nuclei(self, hosts: list, tech_data: dict, run_id: int) -> dict:
         "-o", output_file,
         "-json-export", output_file,
         "-silent",
-        "-rate-limit", "50",
+        "-rate-limit", str(rate),
         "-bulk-size", "10",
-        "-concurrency", "10",
+        "-concurrency", str(concurrency),
         "-severity", "critical,high,medium,low",
         "-retries", "1",
     ]
@@ -71,7 +85,10 @@ def run_nuclei(self, hosts: list, tech_data: dict, run_id: int) -> dict:
     except subprocess.TimeoutExpired:
         pass
     except FileNotFoundError:
-        print("[nuclei] nuclei not installed. Install: go install github.com/projectdiscovery/nuclei/v3/cmd/nuclei@latest")
+        print(
+            "[nuclei] nuclei not installed. Install: "
+            "go install github.com/projectdiscovery/nuclei/v3/cmd/nuclei@v3.11.1"
+        )
 
     findings = []
     try:
@@ -82,7 +99,7 @@ def run_nuclei(self, hosts: list, tech_data: dict, run_id: int) -> dict:
                     continue
                 try:
                     item = json.loads(line)
-                    finding = _parse_finding(item, db, run_id)
+                    finding = _parse_finding(item, db, run_id, tool_version)
                     if finding:
                         findings.append(finding)
                 except json.JSONDecodeError:
@@ -96,7 +113,12 @@ def run_nuclei(self, hosts: list, tech_data: dict, run_id: int) -> dict:
     return {"findings": findings}
 
 
-def _parse_finding(item: dict, db: FindingsDB, run_id: int) -> dict:
+def _parse_finding(
+    item: dict,
+    db: FindingsDB,
+    run_id: int,
+    tool_version: str | None = None,
+) -> dict:
     info = item.get("info", {})
     severity = info.get("severity", "info").lower()
     title = info.get("name", "Nuclei finding")
@@ -112,6 +134,13 @@ def _parse_finding(item: dict, db: FindingsDB, run_id: int) -> dict:
         description=info.get("description", ""),
         poc=poc[:4000],
         tool="nuclei",
+        tool_version=tool_version,
+        verification_level="candidate",
+        evidence={
+            key: item[key]
+            for key in ("template-id", "matcher-name", "type", "host", "matched-at")
+            if item.get(key) is not None
+        },
         cvss_score=SEVERITY_CVSS.get(severity, 1.0),
     )
     return {"id": fid, "title": title, "severity": severity, "endpoint": matched}

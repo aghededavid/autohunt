@@ -72,6 +72,11 @@ def _render_finding(f, index: int, total: int) -> None:
         f"[dim]Detected by:[/dim] {f.tool or 'unknown'}"
         + (f"  [blue]({f.merged_count} tools agree)[/blue]" if f.merged_count > 1 else "")
     )
+    lines.append(
+        f"[dim]Scanner verification:[/dim] {f.verification_level or 'unverified'}"
+    )
+    if f.tool_version:
+        lines.append(f"[dim]Tool version:[/dim] {f.tool_version}")
     if f.description:
         lines.append("")
         lines.append(f.description[:600])
@@ -79,6 +84,10 @@ def _render_finding(f, index: int, total: int) -> None:
         lines.append("")
         lines.append("[dim]PoC:[/dim]")
         lines.append(f.poc[:400])
+    if f.evidence:
+        lines.append("")
+        lines.append("[dim]Evidence:[/dim]")
+        lines.append(f.evidence[:600])
 
     console.print(Panel("\n".join(lines), title=f"[{index}/{total}]", border_style=color))
 

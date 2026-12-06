@@ -8,6 +8,8 @@ import os
 from core.audited_http import audited_get
 from core.audited_subprocess import audited_run
 from core.celery_app import app
+from core.provenance import get_tool_version
+from core.scope_enforcer import ScopeEnforcer
 from db.findings import FindingsDB
 
 GITHUB_DORKS = [
@@ -23,7 +25,12 @@ GITHUB_DORKS = [
 
 
 @app.task(bind=True, max_retries=1)
-def run_github_recon(self, target: str, run_id: int) -> dict:
+def run_github_recon(
+    self, target: str, run_id: int, config_path: str = "config.yaml"
+) -> dict:
+    if not ScopeEnforcer(config_path).is_in_scope(target):
+        return {"findings": [], "skipped": "target out of scope"}
+
     db = FindingsDB()
     findings = []
     domain = _extract_domain(target)
@@ -63,6 +70,7 @@ def run_github_recon(self, target: str, run_id: int) -> dict:
 
     # Run trufflehog on GitHub org if possible
     try:
+        tool_version = get_tool_version("trufflehog")
         org = domain.split(".")[0]
         result = audited_run(
             run_id, "github_recon",
@@ -77,6 +85,9 @@ def run_github_recon(self, target: str, run_id: int) -> dict:
                     severity="critical",
                     description=line[:500],
                     tool="trufflehog",
+                    tool_version=tool_version,
+                    verification_level="verified",
+                    evidence={"mode": "--only-verified --json"},
                     cvss_score=9.0,
                 )
                 findings.append({"id": fid, "title": "TruffleHog verified secret", "severity": "critical"})

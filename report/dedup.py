@@ -119,6 +119,9 @@ class MergedFinding:
     raw_output: str
     status: str
     tool: str
+    tool_version: str
+    verification_level: str
+    evidence: str
     created_at: object
     ids: list
     detected_by: list = field(default_factory=list)
@@ -153,6 +156,9 @@ def _merge_group(group: list) -> MergedFinding:
             id=f.id, title=f.title, severity=f.severity, cvss_score=f.cvss_score,
             endpoint=f.endpoint, parameter=f.parameter, description=f.description,
             poc=f.poc, raw_output=f.raw_output, status=f.status, tool=f.tool,
+            tool_version=f.tool_version,
+            verification_level=f.verification_level or "unverified",
+            evidence=f.evidence,
             created_at=f.created_at, ids=[f.id], detected_by=[f.tool] if f.tool else [],
             merged_count=1,
         )
@@ -165,12 +171,20 @@ def _merge_group(group: list) -> MergedFinding:
 
     poc_sections = []
     desc_sections = []
+    evidence_sections = []
+    versions = []
+    verification_levels = set()
     for f in group:
         label = f.tool or "unknown tool"
         if f.poc:
             poc_sections.append(f"--- {label} ---\n{f.poc}")
         if f.description:
             desc_sections.append(f"[{label}] {f.description}")
+        if f.evidence:
+            evidence_sections.append(f"--- {label} ---\n{f.evidence}")
+        if f.tool_version:
+            versions.append(f"{label}: {f.tool_version}")
+        verification_levels.add(f.verification_level or "unverified")
 
     return MergedFinding(
         id=lead.id,
@@ -184,6 +198,15 @@ def _merge_group(group: list) -> MergedFinding:
         raw_output=lead.raw_output,
         status=resolved_status,
         tool=" + ".join(tools),
+        tool_version="\n".join(sorted(set(versions))),
+        verification_level=(
+            "verified"
+            if "verified" in verification_levels
+            else "candidate"
+            if "candidate" in verification_levels
+            else "unverified"
+        ),
+        evidence="\n\n".join(evidence_sections),
         created_at=lead.created_at,
         ids=[f.id for f in group],
         detected_by=tools,

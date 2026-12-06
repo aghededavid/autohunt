@@ -11,11 +11,14 @@ Phase order:
   6. report               (sync, depends on everything)
 """
 
+from pathlib import Path
+
 from celery import group
 from rich.console import Console
 from rich.progress import Progress, SpinnerColumn, TextColumn, BarColumn
 
 from core.celery_app import app
+from core.provenance import safe_run_config_snapshot
 from core.scope_enforcer import ScopeEnforcer
 from core.vpn_manager import VPNManager
 from core.rate_limiter import RateLimiter
@@ -28,13 +31,13 @@ console = Console()
 
 class Orchestrator:
     def __init__(self, config_path: str = "config.yaml", skip_vpn: bool = False):
-        self.config_path = config_path
-        self.scope = ScopeEnforcer(config_path)
-        self.vpn = VPNManager(config_path)
+        self.config_path = str(Path(config_path).resolve())
+        self.scope = ScopeEnforcer(self.config_path)
+        self.vpn = VPNManager(self.config_path)
         self.limiter = RateLimiter()
         self.db = FindingsDB()
         self.task_queue = TaskQueue()
-        self.notifier = Notifier(config_path)
+        self.notifier = Notifier(self.config_path)
         self.skip_vpn = skip_vpn
 
     def run(self, target: str) -> None:
@@ -56,7 +59,10 @@ class Orchestrator:
                 self.vpn.disconnect()
 
     def _run_pipeline(self, target: str) -> None:
-        run_id = self.db.create_run(target)
+        run_id = self.db.create_run(
+            target,
+            config_snapshot=safe_run_config_snapshot(self.config_path),
+        )
 
         with Progress(
             SpinnerColumn(),
@@ -122,19 +128,22 @@ class Orchestrator:
         from modules.recon.js_analysis import analyze_js_files
 
         recon_group = group(
-            enumerate_subdomains.si(target, run_id),
-            run_github_recon.si(target, run_id),
+            enumerate_subdomains.si(target, run_id, self.config_path),
+            run_github_recon.si(target, run_id, self.config_path),
         )
         results = recon_group.apply_async().get(timeout=600)
 
         subdomains = results[0].get("subdomains", [])
-        live_result = probe_hosts.delay(subdomains, run_id).get(timeout=300)
+        live_result = probe_hosts.delay(
+            subdomains, run_id, self.config_path
+        ).get(timeout=300)
         live_hosts = live_result.get("live", [])
 
         # JS analysis on all live hosts
         if live_hosts:
             js_group = group(
-                analyze_js_files.si(host, run_id) for host in live_hosts
+                analyze_js_files.si(host, run_id, self.config_path)
+                for host in live_hosts
             )
             js_results = js_group.apply_async().get(timeout=300)
         else:
@@ -156,7 +165,9 @@ class Orchestrator:
         if not hosts:
             return {}
 
-        fp_group = group(detect_tech.si(host, run_id) for host in hosts)
+        fp_group = group(
+            detect_tech.si(host, run_id, self.config_path) for host in hosts
+        )
         results = fp_group.apply_async().get(timeout=300)
 
         tech_map = {}
@@ -178,11 +189,11 @@ class Orchestrator:
         subdomains = assets.get("subdomains", [])
 
         tasks = [
-            run_nuclei.si(hosts, tech_data, run_id),
-            run_dalfox.si(endpoints, run_id),
-            run_sqlmap.si(endpoints, run_id),
-            check_ssrf.si(endpoints, run_id),
-            check_takeover.si(subdomains, run_id),
+            run_nuclei.si(hosts, tech_data, run_id, self.config_path),
+            run_dalfox.si(endpoints, run_id, self.config_path),
+            run_sqlmap.si(endpoints, run_id, self.config_path),
+            check_ssrf.si(endpoints, run_id, self.config_path),
+            check_takeover.si(subdomains, run_id, self.config_path),
         ]
 
         # IDOR differential testing only runs when config.yaml defines
@@ -195,15 +206,20 @@ class Orchestrator:
         from core.auth_manager import has_configured_sessions
         if has_configured_sessions(self.config_path):
             from modules.scanner.idor_check import check_idor
-            tasks.append(check_idor.si(endpoints, run_id))
+            tasks.append(check_idor.si(endpoints, run_id, self.config_path))
             console.print("  [cyan]i[/cyan] auth session(s) configured — running cross-account IDOR checks")
 
         scan_group = group(*tasks)
         results = scan_group.apply_async().get(timeout=1800)
 
         all_findings = []
+        scan_errors = []
         for r in results:
             all_findings.extend(r.get("findings", []))
+            scan_errors.extend(r.get("errors", []))
+
+        for error in scan_errors:
+            console.print(f"  [yellow]⚠ Scanner incomplete:[/yellow] {error}")
 
         # Notify on critical/high
         for f in all_findings:

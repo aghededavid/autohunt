@@ -14,10 +14,18 @@ same exceptions — so swapping a call site is a one-line change:
 """
 
 import time
+from urllib.parse import urlparse
 
 import httpx
 
 from core.audit_log import AuditLog
+from core.rate_limiter import RateLimiter
+
+_rate_limiter = RateLimiter()
+
+
+def configure_rate_limit(requests_per_second: float) -> None:
+    _rate_limiter.configure_default_limit(requests_per_second)
 
 
 def audited_get(run_id: int, module: str, url: str, **kwargs) -> httpx.Response:
@@ -36,6 +44,9 @@ def _audited_request(run_id: int, module: str, method: str, url: str, **kwargs) 
     audit = AuditLog()
     start = time.monotonic()
     try:
+        host = urlparse(url).hostname
+        if host:
+            _rate_limiter.acquire(host)
         resp = httpx.request(method, url, **kwargs)
         duration_ms = round((time.monotonic() - start) * 1000, 1)
         audit.append(

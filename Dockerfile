@@ -31,16 +31,12 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 ENV GOPATH=/root/go
 ENV PATH=$PATH:/root/go/bin
 
-RUN go install github.com/projectdiscovery/subfinder/v2/cmd/subfinder@latest && \
-    go install github.com/projectdiscovery/httpx/cmd/httpx@latest && \
-    go install github.com/projectdiscovery/dnsx/cmd/dnsx@latest && \
-    go install github.com/projectdiscovery/nuclei/v3/cmd/nuclei@latest && \
-    go install github.com/hahwul/dalfox/v2@latest && \
-    go install github.com/projectdiscovery/interactsh/cmd/interactsh-client@latest && \
-    go install github.com/haccer/subjack@latest && \
-    go install github.com/tomnomnom/assetfinder@latest && \
-    go install github.com/lc/gau/v2/cmd/gau@latest && \
-    go install github.com/trufflesecurity/trufflehog/v3@latest
+COPY go-tools.lock /tmp/go-tools.lock
+RUN while read -r bin pkg; do \
+        case "$bin" in ""|\#*) continue ;; esac; \
+        echo "Installing $bin from $pkg"; \
+        go install "$pkg"; \
+    done < /tmp/go-tools.lock
 
 # Download nuclei templates
 RUN nuclei -update-templates -silent || true

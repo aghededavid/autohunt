@@ -33,8 +33,10 @@ TAKEOVER_FINGERPRINTS = {
 
 
 @app.task(bind=True, max_retries=1)
-def check_takeover(self, subdomains: list, run_id: int) -> dict:
-    scope = ScopeEnforcer()
+def check_takeover(
+    self, subdomains: list, run_id: int, config_path: str = "config.yaml"
+) -> dict:
+    scope = ScopeEnforcer(config_path)
     db = FindingsDB()
     findings = []
 

@@ -2,13 +2,18 @@
 
 from core.audited_subprocess import audited_run
 from core.celery_app import app
+from core.scope_enforcer import ScopeEnforcer
 
 
 @app.task(bind=True, max_retries=1)
-def detect_waf(self, tech_result: dict, run_id: int) -> dict:
+def detect_waf(
+    self, tech_result: dict, run_id: int, config_path: str = "config.yaml"
+) -> dict:
     host = tech_result.get("host", "")
     if not host:
         return tech_result
+    if not ScopeEnforcer(config_path).is_in_scope(host):
+        return {**tech_result, "skipped": "target out of scope"}
 
     waf_name = None
     try:

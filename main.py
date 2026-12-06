@@ -4,13 +4,19 @@ AutoHunt CLI — main entry point.
 Commands:
   python main.py run <target>            Run full pipeline
   python main.py recon <target>          Recon only (no scanning)
+  python main.py preflight               Check deployment readiness
   python main.py tasks <run_id>          Show manual testing tasks
   python main.py triage <run_id>         Review findings before reporting
   python main.py audit <run_id>          Show/verify the request audit log
   python main.py report <run_id>         Regenerate report for a run
+  python main.py backup                  Back up the database and reports
+  python main.py restore <backup_dir>    Restore a verified backup
+  python main.py prune-backups           Apply backup retention
   python main.py status                  Show all runs
   python main.py worker                  Start Celery worker
 """
+
+import os
 
 import typer
 from dotenv import load_dotenv
@@ -27,6 +33,22 @@ app = typer.Typer(
 console = Console()
 
 
+def _show_preflight(config: str, no_vpn: bool) -> None:
+    from core.preflight import run_preflight
+
+    checks = run_preflight(config_path=config, skip_vpn=no_vpn)
+    for check in checks:
+        if check.ok:
+            console.print(f"[green]✓[/green] {check.name}: {check.message}")
+        elif check.required:
+            console.print(f"[red]✗[/red] {check.name}: {check.message}")
+        else:
+            console.print(f"[yellow]⚠[/yellow] {check.name}: {check.message}")
+
+    if any(check.required and not check.ok for check in checks):
+        raise typer.Exit(code=1)
+
+
 @app.command()
 def run(
     target: str = typer.Argument(..., help="Root domain or URL (e.g. acme.com)"),
@@ -34,9 +56,37 @@ def run(
     no_vpn: bool = typer.Option(False, "--no-vpn", help="Skip VPN (for local testing)"),
 ):
     """Run the full AutoHunt pipeline: recon → scan → report."""
+    _show_preflight(config, no_vpn)
     from core.orchestrator import Orchestrator
     orch = Orchestrator(config_path=config, skip_vpn=no_vpn)
     orch.run(target)
+
+
+@app.command()
+def preflight(
+    config: str = typer.Option("config.yaml", "--config", "-c", help="Config file path"),
+    no_vpn: bool = typer.Option(False, "--no-vpn", help="Skip VPN checks for local testing"),
+    skip_worker_check: bool = typer.Option(
+        False, "--skip-worker-check", help="Do not require a responding Celery worker"
+    ),
+):
+    """Check configuration, services, tools, permissions, and VPN readiness."""
+    from core.preflight import run_preflight
+
+    checks = run_preflight(
+        config_path=config,
+        skip_vpn=no_vpn,
+        check_worker=not skip_worker_check,
+    )
+    for check in checks:
+        if check.ok:
+            console.print(f"[green]✓[/green] {check.name}: {check.message}")
+        elif check.required:
+            console.print(f"[red]✗[/red] {check.name}: {check.message}")
+        else:
+            console.print(f"[yellow]⚠[/yellow] {check.name}: {check.message}")
+    if any(check.required and not check.ok for check in checks):
+        raise typer.Exit(code=1)
 
 
 @app.command()
@@ -46,9 +96,14 @@ def recon(
     no_vpn: bool = typer.Option(False, "--no-vpn"),
 ):
     """Run reconnaissance phase only (no scanning)."""
+    _show_preflight(config, no_vpn)
     from core.orchestrator import Orchestrator
+    from core.provenance import safe_run_config_snapshot
     orch = Orchestrator(config_path=config, skip_vpn=no_vpn)
-    run_id = orch.db.create_run(target)
+    run_id = orch.db.create_run(
+        target,
+        config_snapshot=safe_run_config_snapshot(config),
+    )
     console.print(f"[green]Run ID:[/green] {run_id}")
     result = orch._phase_recon(target, run_id)
     console.print(f"[green]Subdomains found:[/green] {len(result.get('subdomains', []))}")
@@ -204,6 +259,64 @@ def worker(
         f"--concurrency={concurrency}",
         f"--loglevel={loglevel}",
     ])
+
+
+@app.command()
+def backup():
+    """Create a consistent, integrity-checked backup of the DB and reports."""
+    from core.backup import create_backup
+
+    backup_path = create_backup()
+    console.print(f"[green]✓ Backup created:[/green] {backup_path}")
+
+
+@app.command()
+def restore(
+    backup_dir: str = typer.Argument(..., help="Backup directory to restore"),
+    confirm: bool = typer.Option(
+        False,
+        "--confirm",
+        help="Confirm replacing the database and restoring backed-up reports",
+    ),
+):
+    """Restore a verified backup; the current database is preserved first."""
+    if not confirm:
+        console.print("[red]Restore requires --confirm.[/red]")
+        raise typer.Exit(code=2)
+
+    from core.backup import restore_backup
+
+    restored = restore_backup(backup_dir, confirmed=True)
+    console.print(f"[green]✓ Database restored:[/green] {restored['database']}")
+    if restored["previous_database"]:
+        console.print(
+            f"[yellow]Previous database preserved:[/yellow] "
+            f"{restored['previous_database']}"
+        )
+    console.print(f"Restored {len(restored['reports'])} report file(s).")
+
+
+@app.command()
+def prune_backups(
+    retention_days: int = typer.Option(
+        None,
+        "--retention-days",
+        min=1,
+        help="Keep backups newer than this many days (defaults to BACKUP_RETENTION_DAYS)",
+    ),
+):
+    """Delete verified AutoHunt backups older than the retention window."""
+    from core.backup import prune_backups as remove_expired_backups
+
+    if retention_days is None:
+        try:
+            retention_days = int(os.getenv("BACKUP_RETENTION_DAYS", "30"))
+        except ValueError as exc:
+            console.print(f"[red]Invalid BACKUP_RETENTION_DAYS: {exc}[/red]")
+            raise typer.Exit(code=2) from exc
+
+    removed = remove_expired_backups(retention_days=retention_days)
+    console.print(f"Removed {len(removed)} expired backup(s).")
 
 
 if __name__ == "__main__":

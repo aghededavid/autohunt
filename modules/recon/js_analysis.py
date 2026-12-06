@@ -147,8 +147,10 @@ def is_plausible_secret(value: str, min_length: int = MIN_LENGTH_GENERIC) -> tup
 # ── Main task ─────────────────────────────────────────────────────────────
 
 @app.task(bind=True, max_retries=1)
-def analyze_js_files(self, host: str, run_id: int) -> dict:
-    scope = ScopeEnforcer()
+def analyze_js_files(
+    self, host: str, run_id: int, config_path: str = "config.yaml"
+) -> dict:
+    scope = ScopeEnforcer(config_path)
     db = FindingsDB()
     endpoints = []
     secrets = []
@@ -156,7 +158,10 @@ def analyze_js_files(self, host: str, run_id: int) -> dict:
     if not scope.is_in_scope(host):
         return {"endpoints": [], "secrets": []}
 
-    js_urls = _find_js_urls(host, run_id)
+    js_urls = [
+        js_url for js_url in _find_js_urls(host, run_id)
+        if scope.is_in_scope(js_url)
+    ]
 
     for js_url in js_urls[:20]:  # cap at 20 JS files per host
         try:

@@ -7,21 +7,29 @@ from urllib.parse import urlparse
 
 from core.audited_subprocess import audited_run
 from core.celery_app import app
+from core.provenance import get_tool_version
 from core.scope_enforcer import ScopeEnforcer
 from db.findings import FindingsDB
 
 
 @app.task(bind=True, max_retries=1)
-def run_sqlmap(self, endpoints: list, run_id: int) -> dict:
-    scope = ScopeEnforcer()
+def run_sqlmap(
+    self, endpoints: list, run_id: int, config_path: str = "config.yaml"
+) -> dict:
+    scope = ScopeEnforcer(config_path)
     db = FindingsDB()
     findings = []
-
+    rate_limits = scope.rate_limits
+    delay = max(
+        float(rate_limits.get("sqlmap_delay", 0.5)),
+        1 / float(rate_limits.get("requests_per_second", 100)),
+    )
     targets = [ep for ep in endpoints if "?" in ep and scope.is_in_scope(ep)]
 
     if not targets:
         return {"findings": []}
 
+    tool_version = get_tool_version("sqlmap")
     for target in targets[:30]:  # cap at 30
         with tempfile.TemporaryDirectory() as tmpdir:
             try:
@@ -33,6 +41,7 @@ def run_sqlmap(self, endpoints: list, run_id: int) -> dict:
                         "--batch",                    # non-interactive
                         "--level=1",
                         "--risk=1",
+                        "--delay", str(delay),
                         "--timeout=10",
                         "--retries=1",
                         "--technique=T",              # time-based only (safest)
@@ -46,10 +55,18 @@ def run_sqlmap(self, endpoints: list, run_id: int) -> dict:
                 )
                 output = result.stdout + result.stderr
 
-                if any(kw in output for kw in [
-                    "is vulnerable", "Parameter:", "sqlmap identified",
-                    "injectable", "time-based"
-                ]):
+                signals = [
+                    keyword
+                    for keyword in (
+                        "is vulnerable",
+                        "Parameter:",
+                        "sqlmap identified",
+                        "injectable",
+                        "time-based",
+                    )
+                    if keyword in output
+                ]
+                if signals:
                     # Extract parameter from output
                     param = _extract_param(output)
                     fid = db.save_finding(
@@ -58,11 +75,16 @@ def run_sqlmap(self, endpoints: list, run_id: int) -> dict:
                         severity="critical",
                         endpoint=target,
                         parameter=param,
-                        description="sqlmap confirmed SQL injection. "
-                                    "An attacker can extract the full database contents.",
+                        description=(
+                            "SQLMap output matched one or more injection indicators; "
+                            "validate the result manually before reporting."
+                        ),
                         poc=f"sqlmap -u \"{target}\" --dbs --batch",
                         raw_output=output[:3000],
                         tool="sqlmap",
+                        tool_version=tool_version,
+                        verification_level="candidate",
+                        evidence={"detection_signals": signals, "parameter": param},
                         cvss_score=9.8,
                     )
                     findings.append({

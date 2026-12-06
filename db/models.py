@@ -3,8 +3,8 @@
 import os
 from datetime import datetime
 from sqlalchemy import (
-    Column, Integer, String, Text, DateTime,
-    Float, ForeignKey, create_engine
+    Column, Float, ForeignKey, Integer, String, Text, DateTime, create_engine,
+    inspect,
 )
 from sqlalchemy.orm import DeclarativeBase, relationship
 
@@ -20,6 +20,7 @@ class Run(Base):
     started_at  = Column(DateTime, default=datetime.utcnow)
     finished_at = Column(DateTime, nullable=True)
     status      = Column(String(50), default="running")
+    config_snapshot = Column(Text, nullable=True)
     findings    = relationship("Finding", back_populates="run", cascade="all, delete")
     assets      = relationship("Asset", back_populates="run", cascade="all, delete")
     tasks       = relationship("HumanTask", back_populates="run", cascade="all, delete")
@@ -37,6 +38,14 @@ class Finding(Base):
     description = Column(Text, nullable=True)
     poc         = Column(Text, nullable=True)
     raw_output  = Column(Text, nullable=True)
+    evidence    = Column(Text, nullable=True)
+    tool_version = Column(String(100), nullable=True)
+    verification_level = Column(
+        String(30),
+        nullable=False,
+        default="unverified",
+        server_default="unverified",
+    )
     status      = Column(String(50), default="new")
     tool        = Column(String(100), nullable=True)
     created_at  = Column(DateTime, default=datetime.utcnow)
@@ -108,4 +117,30 @@ def get_engine(db_path: str = None):
     db_path = db_path or os.getenv("DB_PATH", "autohunt.db")
     engine = create_engine(f"sqlite:///{db_path}", echo=False)
     Base.metadata.create_all(engine)
+    _migrate_provenance_columns(engine)
     return engine
+
+
+def _migrate_provenance_columns(engine) -> None:
+    additions = {
+        "runs": {
+            "config_snapshot": "TEXT",
+        },
+        "findings": {
+            "evidence": "TEXT",
+            "tool_version": "VARCHAR(100)",
+            "verification_level": (
+                "VARCHAR(30) NOT NULL DEFAULT 'unverified'"
+            ),
+        },
+    }
+    with engine.begin() as connection:
+        for table, columns in additions.items():
+            existing = {
+                column["name"] for column in inspect(connection).get_columns(table)
+            }
+            for name, definition in columns.items():
+                if name not in existing:
+                    connection.exec_driver_sql(
+                        f"ALTER TABLE {table} ADD COLUMN {name} {definition}"
+                    )

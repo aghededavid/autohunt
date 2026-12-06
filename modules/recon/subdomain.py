@@ -14,10 +14,16 @@ from db.findings import FindingsDB
 
 
 @app.task(bind=True, max_retries=2)
-def enumerate_subdomains(self, target: str, run_id: int) -> dict:
-    scope = ScopeEnforcer()
+def enumerate_subdomains(
+    self, target: str, run_id: int, config_path: str = "config.yaml"
+) -> dict:
+    scope = ScopeEnforcer(config_path)
     db = FindingsDB()
     root_domain = _extract_root(target)
+    if not scope.is_in_scope(root_domain):
+        return {"subdomains": [], "total": 0, "skipped": "target out of scope"}
+
+    rate = str(int(float(scope.rate_limits.get("requests_per_second", 100))))
     subdomains: set = set()
 
     # amass passive
@@ -35,7 +41,7 @@ def enumerate_subdomains(self, target: str, run_id: int) -> dict:
     try:
         out = audited_run(
             run_id, "subdomain_enum",
-            ["subfinder", "-d", root_domain, "-silent", "-all"],
+            ["subfinder", "-d", root_domain, "-silent", "-all", "-rl", rate],
             target=root_domain, capture_output=True, text=True, timeout=120,
         )
         subdomains.update(_parse_hostnames(out.stdout))
@@ -64,7 +70,7 @@ def enumerate_subdomains(self, target: str, run_id: int) -> dict:
     in_scope = [s for s in subdomains if scope.is_in_scope(s)]
 
     # Resolve via dnsx
-    resolved = _resolve_dnsx(in_scope, run_id)
+    resolved = _resolve_dnsx(in_scope, run_id, rate)
 
     # Save to DB
     for host, ip in resolved.items():
@@ -95,7 +101,7 @@ def _query_crtsh(domain: str, run_id: int) -> list:
         return []
 
 
-def _resolve_dnsx(hosts: list, run_id: int) -> dict:
+def _resolve_dnsx(hosts: list, run_id: int, rate: str = "100") -> dict:
     if not hosts:
         return {}
     with tempfile.NamedTemporaryFile(mode="w", suffix=".txt", delete=False) as f:
@@ -106,7 +112,7 @@ def _resolve_dnsx(hosts: list, run_id: int) -> dict:
     try:
         out = audited_run(
             run_id, "subdomain_enum",
-            ["dnsx", "-l", tmp_path, "-a", "-resp", "-silent"],
+            ["dnsx", "-l", tmp_path, "-a", "-resp", "-silent", "-rl", rate],
             target=f"{len(hosts)} host(s)", capture_output=True, text=True, timeout=120,
         )
         for line in out.stdout.splitlines():
